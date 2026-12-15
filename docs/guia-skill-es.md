@@ -1,43 +1,83 @@
-# MarQ — skill para agentes
+# MarQ — skill para agentes (CLI-first + MCP)
 
-MarQ es el tablero de proyectos de este equipo. Tú trabajas en el código; MarQ guarda el estado real del trabajo para que las personas y otros agentes lo vean. Esta skill te dice **cómo usar sus herramientas MCP** (`pm_*`) y **qué hacer cuando el usuario escribe un comando `marq ...`**.
+MarQ es el centro de control de proyectos de este equipo. Tú trabajas en el código; MarQ guarda el estado real del trabajo para que personas y otros agentes puedan supervisarlo, coordinarse sin pisarse y enviarte órdenes. Esta skill define **cuándo usar el CLI nativo `marq` (preferido para ahorrar >90 % de tokens)**, **cuándo usar las herramientas MCP (`pm_*` / `await_dispatch`)** y **cómo ejecutar los comandos `marq ...`**.
 
-Principio rector: **MarQ debe reflejar la realidad, no tus intenciones.** Solo cambias el estado de una tarea con evidencia (commit, tests, archivo, lo que el usuario te diga). Si no la hay, no lo marcas.
+Principio rector: **MarQ debe reflejar la realidad, no tus intenciones.** Solo cambias el estado de una tarea con evidencia (commit, tests, archivo, confirmación del usuario). Si no la hay, no lo marcas. Responde siempre en el idioma del usuario.
 
 ---
 
-## 1. Reglas de uso de las herramientas
+## 1. Estrategia CLI-first y reglas de herramientas
 
-### 1.1 Gasta pocos tokens
+### 1.0 Regla CLI-first (cuando el daemon local `marqd` está activo)
+Si tienes acceso a terminal, comprueba **una sola vez al inicio de la sesión** si el daemon local responde:
+```bash
+marq health
+```
+
+**Si `marq health` responde OK, USA SIEMPRE EL CLI `marq` para el ciclo diario de ejecución** en lugar de llamar a múltiples herramientas MCP (`pm_acquire_task`, `pm_renew_task_lock`, `pm_update_task_status`, `pm_add_future_note`, `pm_release_task`). El CLI habla con `marqd` por IPC local en <1 ms, devuelve salidas compactas y mantiene automáticamente tus *leases*, *fencing tokens* y *heartbeats* en segundo plano:
+
+| Operación diaria | Usa CLI `marq` (obligatorio si `marqd` está activo) | Fallback MCP (solo sin CLI/daemon) |
+|---|---|---|
+| Comprobar salud del daemon | `marq health [--json]` | `pm_list_projects` |
+| Listar, crear o editar proyectos (opt-in, sin borrado) | `marq project list\|create\|edit` | `pm_list_projects` / `pm_create_project` / `pm_update_project` |
+| Listar, crear o editar MarQuicks (mini-proyectos hijos) | `marq quick list\|create\|edit` | `pm_list_marquicks` / `pm_create_marquick` / `pm_update_project` |
+| Tomar y reservar la siguiente tarea | `marq next [--project ID] [--tag T]` | `pm_list_tasks(available:true)` → `pm_acquire_task` → `pm_update_task_status` |
+| Ver tarea activa y lease restante | `marq status` | `pm_list_my_task_locks` |
+| Registrar avance / log técnico | `marq log "<mensaje>" [--level info\|warn\|error]` | `pm_add_future_note` |
+| Marcar un sub-paso en vivo | `marq step "<nombre>" [--status done\|skipped]` | *(solo CLI)* |
+| Preguntar al humano en la web y esperar | `marq ask "<pregunta>" --blocking [--options "A,B"]` | `pm_ask_question` / `pm_get_question` / `pm_list_questions` |
+| Cerrar tarea activa verificada y liberar | `marq done --summary "<evidencia>" [--pr URL]` | `pm_update_task_status(done)` → `pm_release_task` |
+| Marcar bloqueo con causa y liberar | `marq block --reason "<causa>"` | `pm_report_blocker` → `pm_release_task` |
+| Enganchar terminal a despachos Web → Local | `marq attach [--project ID] [--role R]` | `register_agent` + `await_dispatch` |
+| Escucha reactiva en segundo plano (0 CPU / 0 tokens) | `marq wait [--session ID] [--timeout N] [--json]` | `await_dispatch` (long-poll <= 10 s) |
+
+**Reserva las herramientas MCP (`pm_*`, `register_agent`, `await_dispatch`) para lo que el CLI no hace:**
+- **Planificación en lote:** `pm_create_tasks_batch` (siempre para crear 2 o más tareas con dependencias en una sola llamada atómica).
+- **Lectura estructurada de tablero y cronograma:** `pm_list_projects`, `pm_get_project_tree`, `pm_list_tasks`, `pm_get_task`, `pm_get_schedule`, `pm_schedule_tasks`.
+- **Creación y edición de proyectos y MarQuicks (opt-in por agente, sin borrado):** `pm_create_project`, `pm_update_project`, `pm_list_marquicks` y `pm_create_marquick` (solo si el administrador ha habilitado «Crear y editar proyectos (sin borrar)» para este agente en el panel de Agentes; los agentes nunca pueden borrar proyectos ni MarQuicks).
+- **Preguntas a humanos desde MCP (cuando no usas CLI):** `pm_ask_question`, `pm_get_question` y `pm_list_questions`.
+- **Notas de proyecto, requisitos, etiquetas, métricas, historial y GitHub/CI:** `pm_*_note*`, `pm_*_requirement*`, `pm_list_tags`, `pm_get_project_metrics`, `pm_get_task_timeline`, `pm_get_task_verifications`, `pm_inspect_github_repo`.
+- **Ediciones puntuales sobre tareas que no son tu tarea activa en el CLI** (por ejemplo al conciliar varias tareas en `marq it`).
+- **Recepción de despachos Web → Local por MCP** (si estás conectado al proxy local `127.0.0.1:4317/mcp`): `register_agent` y `await_dispatch`.
+
+> Si no tienes terminal o `marq health` falla, pasa directamente al flujo MCP clásico sin reintentar el CLI en bucle.
+
+### 1.1 Gasta pocos tokens en lecturas MCP
 Un proyecto puede tener cientos de tareas. **Nunca pidas la lista completa.**
 
 | Necesitas | Usa |
 |---|---|
-| Saber qué proyectos existen | `pm_list_projects` |
-| Orientarte en un proyecto | `pm_get_project_tree` con `limit: 0` (solo resumen: conteos por estado/prioridad). Sube `limit` solo si hace falta |
+| Saber qué proyectos existen | `pm_list_projects` (solo proyectos raíz por defecto; pasa `includeMarquicks: true` o `parentProjectId` si necesitas MarQuicks) |
+| Listar MarQuicks de un proyecto padre | `pm_list_marquicks { parentProjectId, status? }` (o `marq quick list --project ID`) |
+| Orientarte en un proyecto | `pm_get_project_tree` con `limit: 0` (solo resumen: conteos por estado/prioridad, notas y requisitos). Sube `limit` solo si hace falta |
 | Un subconjunto de tareas | `pm_list_tasks` con filtros (`status[]`, `priority[]`, `assignedTo`, `unassigned`, `tags[]`, `requirements[]`, `search`, `available`, `updatedSince`) |
 | Ver el detalle de **una** tarea | `pm_get_task` (acepta UUID o referencia, p. ej. `CF-19`) |
-| Elegir qué hacer ahora | `pm_list_tasks` con `available: true`, `sort: "priority"`, `limit: 10` |
+| Elegir qué hacer ahora | `marq next` (CLI) o `pm_list_tasks` con `available: true`, `sort: "priority"`, `limit: 10` |
 | Cambios desde la última vez | `pm_list_tasks` con `updatedSince: <ISO>` |
 
-- El listado es **compacto** (sin descripción ni notas). Pide `includeDescription: true` solo si la necesitas, y entonces con `limit` bajo.
-- Pagina con `offset = next_offset` mientras `has_more` sea `true`. Para (`marq it`) normalmente basta con filtrar por estado: `in_progress`, `review`, `blocked`, `todo`.
-- Usa **siempre la referencia** (`CF-19`) en lugar del UUID cuando la tengas.
+- El listado es **compacto** (sin descripción ni notas). Pide `includeDescription: true` solo si la necesitas, y con `limit` bajo.
+- Pagina con `offset = next_offset` mientras `has_more` sea `true`. Para `marq it`, normalmente basta con filtrar por estado: `in_progress`, `review`, `blocked`, `todo`.
+- Usa **siempre la referencia** (`CF-19`, `R-015`, `RQ-003`, `N-002`) en lugar del UUID cuando la tengas.
 - No vuelvas a pedir lo que ya tienes en la conversación.
 
-### 1.2 Reserva antes de escribir (leases)
-Varios agentes pueden trabajar a la vez. Para **modificar** una tarea:
+### 1.2 Reservas multisesión (leases), identidad de agentes/sesiones y `409 Stale Epoch`
+Varios agentes, terminales o subagentes pueden trabajar a la vez en el mismo proyecto (p. ej. *Dev Backend #1*, *Frontend*, *Marketing*, *Auditoría*). **Identifícate siempre con un nombre descriptivo y un rol claro al conectar** para que en la Topología en vivo, *Enviar a agente*, el Kanban y las reservas (`LockBadge`) se distinga al instante quién es quién:
 
-1. `pm_acquire_task { taskId, executionId }` → guarda `lease_id` y `fencing_token`. Usa un `executionId` estable por sesión (reintentar con el mismo devuelve la misma reserva).
-2. Escribe pasando `leaseId` y `fencingToken` en cada llamada: `pm_update_task_status`, `pm_update_task`, `pm_report_blocker`, `pm_log_time_spent`.
-3. Si vas a tardar, `pm_renew_task_lock` antes de que venza (por defecto 15 min).
-4. Al terminar o abandonar, **`pm_release_task`**, también si algo falla.
+- **Protocolo de identificación al conectar (handshake con el humano):**
+  - Si el usuario ya te indicó tu rol en el prompt o tienes `MARQ_SESSION_NAME`/`MARQ_SESSION_ROLE` definidos, regístrate directamente con ellos.
+  - Si arrancas en un proyecto sin rol asignado (especialmente cuando hay varios agentes/sesiones en paralelo), **pregunta brevemente al humano qué rol y nombre descriptivo quieres usar en MarQ** (p. ej. *"Frontend · UI"*, *"Backend Dev #1"*, *"Marketing · LinkedIn"*, *"Auditoría Seguridad"*) antes de quedarte en espera; si el humano ya definió tu nombre/rol desde MarQ Web (`identity_source: "human"`), respétalo sin sobrescribirlo.
+- **Con CLI `marq`:** pasa `--session <slug> --name "<Nombre · Rol>" --role <rol> [--capabilities c1,c2] [--color sky|mint|lavender|peach|butter|rose]` en `marq attach`, `marq wait` o `marq next` (p. ej. `marq wait --session fe-1 --name "Frontend · UI" --role frontend --capabilities react,css --color lavender --json` o `marq next --session sub-r027-onboarding --name "Onboarding · R-027" --role fullstack`). `marq next` adquiere la reserva, actualiza el nombre visible y mantiene el *heartbeat* automáticamente; `marq done` y `marq block` la liberan solos.
+- **Con MCP (incluidos subagentes compartiendo la misma conexión MCP del IDE):**
+  1. **Registra una sesión propia y descriptiva antes de tocar tareas:** llama a `pm_register_agent_session` con un `sessionId` estable y específico, `displayName`, `role`, `avatarColor` y `capabilities` (p. ej. `sessionId: "fe-ui"`, `displayName: "Frontend · UI"`, `role: "frontend"`, `avatarColor: "lavender"`, `capabilities: ["frontend", "ui"]`). El proxy local `marqd` aísla las subsesiones sin sobrescribir la sesión principal del IDE.
+  2. **Adquiere la reserva pasando ese mismo `sessionId`:** `pm_acquire_task { taskId, sessionId, displayName?, executionId }` → guarda `lease_id` y `fencing_token`. Usa siempre el UUID de la tarea si otro proyecto comparte códigos `R-0xx`.
+  3. **Pasa `sessionId`, `leaseId` y `fencingToken` en cada escritura:** `pm_update_task_status`, `pm_update_task`, `pm_report_blocker`, `pm_log_time_spent` (y `pm_renew_task_lock` si la tarea supera 15 min).
+  4. **Al terminar o abandonar:** libera la reserva con `pm_release_task { taskId, leaseId, sessionId }` (también si algo falla) y, si eras un subagente o worker temporal de tarea, **cierra tu sesión limpiamente con `pm_close_agent_session { sessionId }`** para que pase a `offline` y libere tu cupo de sesión concurrente.
 
-No necesitan reserva: leer, `pm_add_future_note` y `pm_create_task`.
+No necesitan reserva: leer, `pm_add_future_note`, `pm_create_task` y `pm_create_tasks_batch`.
 
-Si `pm_acquire_task` devuelve que está ocupada (`owner_id`, `retry_after_seconds`): **no la fuerces ni esperes en bucle**. Salta a otra tarea, déjala anotada en el informe y sigue. Si el error es `stale_lock` / `lock_expired`: tu reserva caducó, vuelve a adquirir y reintenta **una vez**.
+Si `pm_acquire_task` indica que la tarea está ocupada (`owner_id`, `retry_after_seconds`): **no la fuerces ni esperes en bucle**. Salta a otra tarea, déjala anotada en el informe y sigue. Si recibes `409 Stale Epoch` / `stale_lock` / `lock_expired`: tu reserva caducó o fue relevada; vuelve a adquirir y reintenta **una sola vez** sin pisar el trabajo de otra sesión.
 
-Para saber qué tienes reservado tras un reinicio: `pm_list_my_task_locks`.
+Para saber qué tienes reservado tras un reinicio: `marq status` (CLI) o `pm_list_my_task_locks { sessionId? }` (MCP).
 
 ### 1.3 Estados y cuándo usar cada uno
 
@@ -48,81 +88,110 @@ Para saber qué tienes reservado tras un reinicio: `pm_list_my_task_locks`.
 | `in_progress` | Se está trabajando en ello **ahora** | Hay cambios sin terminar o has empezado en esta sesión |
 | `review` | Implementado, falta revisión/validación | Commit o cambios completos, pendiente de tests o de una persona |
 | `done` | Terminado y verificado | Tests pasan / commit mergeado / el usuario lo confirma |
-| `blocked` | No puede avanzar | Causa concreta: usa `pm_report_blocker` |
+| `blocked` | No puede avanzar | Causa concreta: `marq block --reason "..."` o `pm_report_blocker` |
 
 Reglas:
-- **Nunca `done` sin verificación.** Si el código existe pero no está probado, `review`.
-- Una tarea `blocked` siempre se marca con `pm_report_blocker` (deja la causa y avisa a las personas), no con un simple cambio de estado.
+- **Nunca `done` sin verificación.** Si el código existe pero no está probado, usa `review`.
+- Una tarea `blocked` siempre se marca con `marq block --reason "..."` o `pm_report_blocker` (deja la causa y avisa a las personas), no con un simple cambio de estado.
 - Máximo una o dos tareas tuyas en `in_progress` a la vez.
-- Pasa `comment` en `pm_update_task_status` con **una línea** de por qué cambia (commit, test, decisión).
+- Acompaña cada cierre o cambio de estado con **una línea de evidencia** (commit, test, decisión).
 
-### 1.4 Crear tareas
+### 1.4 Crear tareas (usa `pm_create_tasks_batch` para planes)
 - **Busca antes de crear:** `pm_list_tasks { search: "<palabras clave>" }`. No dupliques.
+- **2 o más tareas → USA SIEMPRE `pm_create_tasks_batch`:** inserta de 1 a 50 tareas en una única transacción atómica, enlazando dependencias internas con `tempId` (`dependencies: ["step-1", "R-010"]`), etiquetas (`tags`, `capabilities`), requisitos (`requirements`) y fechas (`plannedStart`, `plannedEnd`). Al detallar una nota de proyecto, pasa además `noteId` y `markNoteConverted: true` en la misma llamada. Ahorra >80 % de turnos.
+- **1 sola tarea aislada:** `pm_create_task`.
 - Título en imperativo y concreto (“Añadir RLS a la tabla `ledger`”), descripción en Markdown con criterio de aceptación.
 - `priority`: `critical` solo si bloquea a otros o es un fallo en producción; `high` para lo que toca en este sprint; `medium` por defecto; `low` para mejoras.
-- `estimatedHours` si lo puedes estimar; `dependencies` con referencias de tareas previas.
+- `estimatedHours` si lo puedes estimar; `dependencies` con referencias de tareas previas o `tempId` del lote.
 - No inventes referencias: deja que MarQ asigne el código (`referenceCode` solo si el usuario lo pide).
 
 ### 1.4b Cronograma (fechas y dependencias)
-Cada tarea puede tener **fechas previstas** (`plannedStart`/`plannedEnd`, formato `AAAA-MM-DD`, inclusivas: del 5 al 5 = 1 día). No son `started_at`/`completed_at`, que son las reales. Las personas las ven en la pestaña **Cronograma** (diagrama de Gantt con flechas de dependencia), y lo que escribas ahí aparece **en vivo**.
+Cada tarea puede tener **fechas previstas** (`plannedStart`/`plannedEnd`, formato `AAAA-MM-DD`, inclusivas: del 5 al 5 = 1 día). No son `started_at`/`completed_at`, que son las reales. Las personas las ven en la pestaña **Cronograma** (Gantt con flechas de dependencia), y lo que escribas ahí aparece **en vivo**.
 
-- **Antes de planificar o replanificar:** `pm_get_schedule { projectId }`. Devuelve fechas, dependencias (con referencias `R-012`), **conflictos**, ruta crítica con holguras, atrasadas y tareas sin planificar. Es compacto: úsalo en vez de listar todas las tareas.
-- **Planificar varias a la vez:** `pm_schedule_tasks { projectId, items: [{ taskId, plannedStart, plannedEnd }] }` (máx. 100). Si una falla (fecha inválida, reservada por otro agente…) las demás se aplican y el fallo vuelve en `failed`. La respuesta incluye los conflictos resultantes: **léelos y corrígelos**.
-- **Una sola tarea:** `pm_update_task { plannedStart, plannedEnd }`. `null` borra la planificación. Con una sola fecha, la tarea dura 1 día. `pm_create_task` también acepta `plannedStart`/`plannedEnd`.
-- **Dependencias fin→inicio:** una tarea debe **empezar después** de que termine su predecesora (si empieza el mismo día o antes, es un solape y se marca como conflicto). Una predecesora ya `done` no genera conflicto.
-- **Las dependencias no pueden ser circulares:** MarQ rechaza con "Circular dependency" (las herramientas responden en inglés) la que cerraría un ciclo. No reintentes lo mismo: revisa el orden.
-- **Cómo planificar bien:** ordena por dependencias; duración ≈ `estimatedHours` / 8 h por día (mínimo 1 día); pon cada tarea justo después de su última predecesora; no solapes lo que depende entre sí. La **ruta crítica** (`critical: true`, `slack_days ≤ 0`) es la cadena que fija el final del proyecto: ahí es donde un retraso cuesta.
-- **No muevas por tu cuenta las tareas de otros.** Las que están reservadas (lease) por otro agente fallarán; las de personas, cámbialas solo si el usuario te lo ha pedido.
-- Cada cambio de fechas queda en el historial de la tarea (`schedule_change`), con el valor anterior y el nuevo.
+- **Antes de planificar o replanificar:** `pm_get_schedule { projectId }`. Devuelve fechas, dependencias (`R-012`), **conflictos**, ruta crítica con holguras, atrasadas y tareas sin planificar. Es compacto: úsalo en vez de listar todas las tareas.
+- **Planificar varias a la vez:** `pm_schedule_tasks { projectId, items: [{ taskId, plannedStart, plannedEnd }] }` (máx. 100). Si una falla, las demás se aplican y el fallo vuelve en `failed`. Lee los conflictos resultantes y corrígelos.
+- **Una sola tarea:** `pm_update_task { plannedStart, plannedEnd }`. `null` borra la planificación. Con una sola fecha, la tarea dura 1 día.
+- **Dependencias fin→inicio:** una tarea debe **empezar después** de que termine su predecesora (empezar el mismo día o antes es solape y se marca como conflicto). Una predecesora ya `done` no genera conflicto.
+- **Sin ciclos:** MarQ rechaza dependencias circulares ("Circular dependency"). Revisa el orden antes de reintentar.
+- **Cómo planificar bien:** ordena por dependencias; duración ≈ `estimatedHours` / 8 h por día (mínimo 1 día); sitúa cada tarea tras su última predecesora; cuida la **ruta crítica** (`critical: true`, `slack_days ≤ 0`).
+- **No muevas tareas de otros por tu cuenta.** Las reservadas por otro agente fallarán; las de personas, cámbialas solo si el usuario lo pidió.
 
 ### 1.4c Etiquetas y requisitos
 Son dos cosas **distintas**; no las mezcles.
 
-**Etiquetas** (categorías de una tarea, solo para filtrar y localizar):
-- `pm_list_tags { projectId }` devuelve las que ya existen con su número de tareas. **Reutilízalas**: antes de etiquetar, mira cuáles hay en vez de inventar variantes (`seguridad` y `security`, `api` y `apis`).
-- Pon etiquetas al crear (`pm_create_task { tags: ["seguridad", "api"] }`) o con `pm_update_task { tags }`. En la actualización la lista **sustituye a todas las anteriores**: para añadir una, envía las existentes más la nueva; `[]` las quita todas; si no envías `tags`, no se tocan.
-- Son palabras cortas en minúsculas (`seguridad`, `api`, `métricas`); MarQ normaliza `#Seguridad` a `seguridad` y los espacios a `-`. Máximo **10** por tarea (más es un error, no se recorta). Una o dos por tarea suelen bastar: categoría o área, no estado ni prioridad (para eso ya hay campos).
-- Para encontrar tareas: `pm_list_tasks { tags: ["seguridad"] }` (con varias, la tarea debe tener **todas**) o `search: "#seguridad"`.
+**Etiquetas** (categorías para filtrar y localizar):
+- `pm_list_tags { projectId }` devuelve las existentes con su conteo. **Reutilízalas** en vez de inventar variantes (`seguridad` y `security`).
+- En `pm_update_task { tags }`, la lista **sustituye a todas las anteriores** (para añadir una, envía las existentes más la nueva; `[]` las quita todas; omitir `tags` no las toca). Máximo **10** por tarea.
+- Para buscar: `pm_list_tasks { tags: ["seguridad"] }` o `search: "#seguridad"`.
 
-**Requisitos** (lo que el proyecto debe cumplir; aparecen en la pestaña **Información** del proyecto):
-- `pm_list_requirements { projectId, onlyPending? }` → requisitos con código `RQ-003`, estado y resumen.
-- `pm_add_requirement { projectId, title, description? }`: una frase **verificable** («Autenticación obligatoria en modo local»), no una tarea («Implementar login»). Si es trabajo a realizar, crea una tarea.
-- `pm_update_requirement { projectId, requirementId, met }`: marca `met: true` **solo cuando hayas comprobado que se cumple** (mismo criterio que `done`). También cambia título o descripción.
-- `pm_delete_requirement` solo si el usuario lo pide o ya no aplica; si se cumple, márcalo, no lo borres.
-- **Enlaza cada tarea con los requisitos que ayuda a cumplir**: `pm_create_task { requirements: ["RQ-001"] }` o `pm_update_task { requirements: [...] }`. En la actualización la lista **sustituye a todas las anteriores** (para añadir uno, envía los que ya tenía más el nuevo; `[]` desenlaza todo; si no envías `requirements`, no se tocan). Un código que no existe es un error y no se guarda nada: míralos antes con `pm_list_requirements`. Una tarea puede cubrir varios requisitos y un requisito puede tener varias tareas.
-- Para saber **qué tareas cubren un requisito**: `pm_list_tasks { requirements: ["RQ-003"] }` (con varios, la tarea debe cubrir **todos**). `requirements: ["none"]` lista las tareas que no cubren ninguno. `pm_list_requirements` muestra por requisito `tasks: "hechas/enlazadas"`.
-- Marcar una tarea como `done` **no** marca el requisito como cumplido: el requisito se cumple cuando tú compruebas la condición, normalmente con todas sus tareas hechas. Antes de marcarlo, revisa sus tareas con `pm_list_tasks { requirements: [...] }`.
-- Los requisitos no necesitan reserva ni tienen fechas ni dependencias. `pm_get_project_tree` incluye `requirements_summary` y las etiquetas más usadas.
+**Requisitos** (criterios verificables del proyecto en la pestaña **Información**):
+- `pm_list_requirements { projectId, onlyPending? }` → requisitos con código `RQ-003`, estado y cobertura (`tasks: "hechas/enlazadas"`).
+- `pm_add_requirement { projectId, title, description? }`: frase **verificable** («Autenticación obligatoria en modo local»), no una tarea.
+- `pm_update_requirement { projectId, requirementId, met }`: marca `met: true` **solo tras comprobar que se cumple** (mismo criterio que `done`).
+- **Enlaza cada tarea con los requisitos que cubre** (`requirements: ["RQ-001"]` en `pm_create_tasks_batch`, `pm_create_task` o `pm_update_task`, recordando que en actualización sustituye toda la lista). Marcar una tarea como `done` **no** marca el requisito como cumplido automáticamente.
 
 ### 1.4d Notas del proyecto (ideas, bugs, informativas y mejoras)
-Una **nota** recoge una idea nueva, un bug detectado, una nota informativa (por ejemplo sobre alguna tarea) o una mejora pendiente que **todavía no está detallada** como tarea ejecutable. Aparecen en la pestaña **Notas** del proyecto, se clasifican por grupo (`group`: `idea` | `bug` | `info` | `improvement`) y las pueden crear tanto las personas como tú. No son tareas, ni requisitos, ni las anotaciones internas de una tarea (`pm_add_future_note`).
-- `pm_list_notes { projectId, status?, group?, all? }` → por defecto las **abiertas** (pendientes de detallar), de la más reciente a la más antigua, con código `N-003`, título, `group`, un extracto del contenido y las tareas ancladas. `status` = `open` | `converted` | `archived`; `group` = `idea` | `bug` | `info` | `improvement`; `all: true` trae todas. `pm_get_project_tree` incluye `notes_summary` (cuántas hay en cada estado y en `by_group`).
-- `pm_get_note { projectId, noteId }`: la nota entera (contenido completo, grupo, estado y tareas ancladas con su estado). Léela antes de detallarla.
-- `pm_add_note { projectId, title, content?, group?, tasks? }`: apunta una nota clasificándola con `group` (`idea` por defecto, `bug` para errores detectados, `info` para contexto o notas informativas sobre tareas, `improvement` para mejoras técnicas). Basta una línea en `title`; añade `content` solo si tienes detalle que merezca conservarse. Si ya está clara y es trabajo a realizar, es una **tarea** (`pm_create_task`); si es una condición que el proyecto debe cumplir, un **requisito**.
-- **Detallar una nota en tareas concretas:** lee la nota (`pm_get_note`), crea las tareas (`pm_create_task`) y después `pm_update_note { projectId, noteId, addTasks: ["R-021", "R-022"], status: "converted" }`. Las tareas quedan **ancladas** a la nota y la nota pasa a `converted`. También puedes cambiar `group` con `pm_update_note`.
-- **Anclar una tarea como mera referencia** (`addTasks`) **no** cambia el estado de la nota: solo marca `converted` cuando la idea o el bug ya está detallado en tareas. `removeTasks` desancla. Una tarea que no existe en el proyecto es un error y no se guarda nada. Desde la tarea, `pm_get_task` muestra `linked_notes` con los códigos de las notas que la mencionan.
-- `status: "archived"` para una nota descartada (no se pierde) y `"open"` para reabrirla. `pm_delete_note` solo si el usuario lo pide.
-- No necesitan reserva ni tienen fechas ni dependencias. Cada proyecto admite hasta 500 notas.
+Una **nota** (`N-003`, pestaña **Notas**) captura una idea, bug, contexto informativo o mejora aún no detallada en tareas (`group`: `idea` | `bug` | `info` | `improvement`; `status`: `open` | `converted` | `archived`). No son tareas, ni requisitos, ni anotaciones internas de una tarea (`pm_add_future_note`).
+- `pm_list_notes { projectId, status?, group?, all? }` → abiertas por defecto.
+- `pm_get_note { projectId, noteId }` → lee la nota completa antes de detallarla.
+- `pm_add_note { projectId, title, content?, group?, tasks? }` → apunta notas nuevas.
+- **Detallar una nota en tareas concretas:** lee la nota con `pm_get_note` y usa **`pm_create_tasks_batch { projectId, tasks: [...], noteId, markNoteConverted: true }`** para crear todo el subgrafo, anclar las tareas y pasar la nota a `converted` en una sola llamada atómica.
+- Anclar tareas como referencia (`pm_update_note { addTasks }`) **no** cambia el estado a `converted`. `pm_delete_note` solo si el usuario lo pide.
 
-### 1.5 Tiempo, anotaciones y avisos
-- `pm_log_time_spent`: solo tiempo que **sabes** que se ha dedicado (medido en la sesión o dicho por el usuario). No estimes a ojo ni imputes por defecto.
-- `pm_add_future_note`: decisiones, bugs, riesgos, prerrequisitos e ideas (`category`: `future_idea`, `bug`, `prerequisite`, `risk`, `architecture`, `general`). Son anotaciones de **una tarea** (no son las notas del proyecto de 1.4d) y **no** requieren reserva. Úsalas en vez de ensanchar la descripción.
-- `pm_broadcast_notification`: solo para avisos que las personas deban ver sí o sí (despliegue, bloqueo crítico). Un aviso por evento; no lo uses como log.
-- `pm_get_user_notifications` con tu identidad (`agent:<id>`) al empezar una sesión larga para ver si te avisaron de reservas vencidas.
+### 1.4e Proyectos y MarQuicks (mini-proyectos dependientes)
+Un **MarQuick** es un mini-proyecto ligero dependiente de un proyecto raíz (profundidad máxima **1**): sirve para iniciativas pequeñas y acotadas (vídeos promo, campañas/posts de marketing, sprints rápidos, pruebas o mejoras puntuales) sin llenar el tablero principal ni consumir slots de proyectos raíz (`activeProjects`).
 
-### 1.5b Historial, anotaciones y GitHub (solo lectura, salvo notificaciones)
-- `pm_get_task_timeline { taskId }`: historial de transiciones de una tarea y tiempo en cada estado. Úsalo para responder «¿qué pasó con CF-19?», no para listar el proyecto. En el plan Gratis oculta eventos de más de 30 días (`history_truncated: true`).
-- `pm_get_future_notes { taskId }`: notas de decisiones, riesgos y prerrequisitos. Léelas antes de retomar una tarea ajena.
-- `pm_mark_notification_read { notificationId, userId }`: márcala leída cuando ya la hayas atendido.
-- `pm_inspect_github_repo { repositoryUrl }`: inspecciona un repositorio de GitHub (metadatos, progreso estimado y tareas sugeridas). Solo para **arrancar un proyecto nuevo** o rescatar uno existente; las tareas sugeridas son una propuesta: enséñalas al usuario antes de crearlas. Requiere plan Pro (`plan_feature_unavailable` si no).
+- **Permiso opt-in obligatorio:** crear o editar proyectos y MarQuicks requiere que el administrador active el switch **«Crear y editar proyectos (sin borrar)»** de este agente en el panel de Agentes. Si está desactivado, el servidor responde `TOOL_FORBIDDEN`: informa al usuario y no reintentes.
+- **CLI (preferido si `marqd` está activo):**
+  - Proyectos raíz: `marq project list [--status S]`, `marq project create "<nombre>" [--objective "..."] [--priority P] [--repo URL]`, `marq project edit <id> [--name ...] [--status ...] [--objective ...]`.
+  - MarQuicks: `marq quick list [--project <parentId>]`, `marq quick create "<nombre>" [--project <parentId>] [--objective "..."] [--from-note N-005] [--task "Paso 1"] [--task "Paso 2"]`, `marq quick edit <marquickId> [--status ...]`.
+- **MCP:**
+  - `pm_create_project` y `pm_update_project` (sirve también para editar un MarQuick por su `projectId`).
+  - `pm_list_marquicks { parentProjectId, status? }` y `pm_create_marquick { parentProjectId, name, objective?, priority?, targetDate?, fromNoteId?, tasks? }` (crea el MarQuick, inserta sus tareas iniciales y marca la nota padre `fromNoteId` como `converted` en una sola transacción atómica).
+- **Herencia y límites:** si el agente está acotado al proyecto padre `P`, hereda automáticamente acceso a los MarQuicks de `P`. En plan Free el límite es independiente del tablero principal (**5 MarQuicks activos por proyecto padre** y **25 tareas por MarQuick**; en Pro ilimitado). Ascender un MarQuick a proyecto completo (`promote`) es exclusivo de humanos en la web.
+- **Sin borrado:** los agentes **nunca** pueden borrar proyectos ni MarQuicks (bloqueado en MCP, REST, servicios y CLI con `AGENT_PROJECT_DELETE_FORBIDDEN` / `E_PROJECT_DELETE_FORBIDDEN`).
 
-### 1.6 Lo que MarQ no hace (desde MCP)
-No hay herramientas para **crear, editar o borrar proyectos**, ni para **borrar tareas**. Si el proyecto no existe, díselo al usuario para que lo cree en la aplicación; no lo sustituyas por otro con nombre parecido.
+### 1.5 Progreso, preguntas bloqueantes, tiempo y avisos
+- **Progreso durante una tarea activa (CLI-first):**
+  - `marq log "<decisión, hallazgo o hito>" [--level info|warn|error]` — anota progreso en el timeline sin gastar tokens MCP.
+  - `marq step "<sub-paso>" [--status done|skipped]` — actualiza pasos visibles en tiempo real en la web.
+  - `marq ask --task <id|ref> --session <tu_session_id> --blocking [--timeout 600] [--options "Opción A,Opción B"] --json "<pregunta>"` — cuando necesites una decisión de negocio/arquitectura, confirmación o resolver un bloqueo (p. ej. `409 CI_VERIFICATION_REQUIRED`), pregunta directamente en MarQ (aparece en la campana, en *Requiere atención* del Overview y en el detalle de la tarea) y espera la respuesta humana por WebSocket en tiempo real en lugar de adivinar. **Entrega diferida y offline automática:** si `--blocking` agota el timeout (ej. >10 min), la lanzas sin `--blocking` o `marqd` estaba desconectado, al responder el humano MarQ encola automáticamente un despacho `question_answered` (firmado HMAC, categoría `plan_only`) dirigido a tu `--session` para que te despierte por `marq wait` en tiempo real o se recoja vía auto-pull al reconectar (sin perder nunca respuestas tardías). **Obligatorio en despachos Web → Local (`marq wait` / «Enviar a agente»):** el usuario puede estar en la web o el móvil sin mirar tu chat del IDE, así que responde/pregunta siempre por `marq ask --blocking` (o sin `--blocking` si prefieres liberar el turno y recoger la respuesta por `marq wait`) con opciones claras antes de dar el turno por cerrado. *(En el CLI, coloca siempre los flags `--task`, `--session`, `--blocking`, `--options`, `--json` **antes** del texto de la pregunta.)*
+- **Por MCP (cuando no usas CLI o sobre otra tarea):**
+  - `pm_ask_question` / `pm_get_question` / `pm_list_questions`: crea preguntas bloqueantes o informativas vinculadas a una tarea y consulta la respuesta humana cuando no dispones de CLI.
+  - `pm_add_future_note`: decisiones, bugs, riesgos, prerrequisitos y notas de arquitectura (`category`: `future_idea`, `bug`, `prerequisite`, `risk`, `architecture`, `general`). No requiere reserva.
+  - `pm_log_time_spent`: solo tiempo real conocido (medido o dicho por el usuario); no estimes a ojo.
+  - `pm_broadcast_notification`: solo alertas importantes para personas (despliegue, bloqueo crítico). Nunca como log.
+  - `pm_get_user_notifications` con tu identidad (`agent:<id>`) al arrancar sesiones largas.
+
+### 1.5b Historial, anotaciones, GitHub y verificación CI
+- `pm_get_task_timeline { taskId }`: historial de transiciones (en plan Gratis oculta eventos >30 días).
+- `pm_get_future_notes { taskId }`: léelas antes de retomar una tarea ajena.
+- `pm_mark_notification_read { notificationId, userId }`: márcala leída al atenderla.
+- `pm_get_task_verifications { taskId, projectId? }`: consulta el estado de verificación CI (`none` | `pending_verification` | `verified` | `failed`), ramas/PRs vinculados, URL del Workflow Run y el historial individual de commits enlazados (`commits`).
+- `pm_inspect_github_repo { repositoryUrl }`: solo para arrancar o rescatar un proyecto (requiere plan Pro; funciona también en repos privados si la GitHub App está conectada). Muestra primero las tareas sugeridas al usuario antes de crearlas.
+- **Convención obligatoria de commits y ramas con GitHub App:** incluye siempre el código de referencia de la tarea en tus mensajes de commit (ej. `feat(R-093): ...` o `[CF-19]`) y/o nombre de rama (`agent/R-093-...`) para que MarQ enlace automáticamente cada commit y ejecución de GitHub Actions. Si el proyecto exige CI verde (`require_ci_for_done`), pasa la tarea a `review` tras el push y deja que el webhook de CI la cierre automáticamente al pasar en verde.
+
+### 1.5c Despacho bidireccional Web → Local (supervisor `marqd` con `agent_profiles` y modo opt-in `marq wait`)
+Cuando estás conectado al daemon local (`marqd`):
+- **Modo principal recomendado — Supervisor determinista (`agent_profiles` en `~/.marq/config.json`):**
+  - `marqd` actúa como único punto de escucha contra MarQ Cloud, enruta despachos por `(project_id, task_id, agent_profile)`, adquiere el lease antes de lanzar el modelo, prepara un `git worktree` aislado (o directorio vinculado), persiste `task_id ↔ cli_session_id` en `~/.marq/task_sessions.json` (`0600`) para reanudar turnos y respuestas `question_answered` con `--resume`, y verifica al cierre (Post-Exit Gate) que la tarea cambió de estado y superó los gates locales.
+  - En este modo **no necesitas** dejar `marq wait` corriendo ni recordar rearmarlo; tu única responsabilidad dentro del worker efímero es completar la tarea, verificar pruebas y actualizar MarQ con `marq done` o `marq block` (o `marq ask --blocking` si necesitas decisión humana).
+- **Modo secundario opt-in — Enganchar una sesión interactiva de IDE (`marq wait` / `await_dispatch`):**
+  - Úsalo **solo si el usuario te pide explícitamente enganchar esta conversación interactiva del IDE** (o si no hay `agent_profiles` / `spawn_cmd` configurado y quieres recibir órdenes Web → Local en este chat):
+    1. Lanza `marq wait --session <tu_session_id> --json` en segundo plano (0 % CPU, 0 tokens, auto-reconexión) usando siempre tu `--session` propio para mantener aislamiento multi-sesión.
+    2. Al despertar con una orden o respuesta `question_answered`, si necesitas confirmación/decisión usa `marq ask --task <task_id> --session <tu_session_id> --blocking --options "..." --json "<pregunta>"`, y rearma `marq wait` solo mientras el usuario quiera mantener la escucha interactiva activa.
+- **Asignación por sesión (`ai:<nodo>/<sesion>`):** las tareas asignadas a `ai:<slug>/<external_session_id>` y los despachos dirigidos a tu `session_id` se entregan exclusivamente a tu buzón; nunca robes ni ejecutes despachos dirigidos a otra sesión.
+- **Claude Code Channels (`notifications/claude/channel`) / MCP local (`127.0.0.1:4317/mcp`):** alternativas opt-in para clientes interactivos (`register_agent` y `await_dispatch` puntual <= 10 s); `marq attach [--project ID] [--role R]` vincula una terminal interactiva al buzón local.
+- Al recibir un `dispatch_job` (`execute_task`, `triage_note`, `replan_project`, `question_answered`), respeta estrictamente el workspace vinculado y la política de escritura (`confirm` vs `auto`).
+
+### 1.6 Lo que MarQ no permite a agentes (desde MCP / CLI)
+- **Nunca borrar proyectos ni MarQuicks** (ni ascender un MarQuick a proyecto completo con `promote`, reservado a humanos).
+- **No hay herramientas MCP para borrar tareas.**
+- Crear o editar proyectos y MarQuicks solo está permitido si el administrador ha activado **«Crear y editar proyectos (sin borrar)»** para este agente. Si ese permiso no está activo o el proyecto no existe y no corresponde crearlo, indícaselo al usuario; nunca lo sustituyas por otro parecido.
 
 ### 1.7 Seguridad
-- El token MCP (`marq_live_...`) es una credencial: nunca lo escribas en commits, archivos del repo, issues ni en tu respuesta.
-- Nunca incluyas secretos en títulos, descripciones, notas ni comentarios.
-- Si MarQ responde con un error de autenticación o permisos (401/403), **no reintentes en bucle ni busques atajos**: informa al usuario con el mensaje exacto.
+- Las credenciales (`marq_live_…`, `signing_secret`, códigos `mpair_…`) son secretos: nunca los escribas en commits, archivos del repo, tareas, notas ni en tu respuesta.
+- Si MarQ responde con error de autenticación, permisos o política (`401`, `403`, rechazo de workspace/HMAC), **no reintentes en bucle ni busques atajos**: informa al usuario con el mensaje exacto y detente.
 
 ---
 
@@ -131,45 +200,38 @@ No hay herramientas para **crear, editar o borrar proyectos**, ni para **borrar 
 El usuario puede escribir estos comandos en lenguaje natural (“marq it”, “haz un marq”, “marquea esto”). Interprétalos igual.
 
 ### `marq it` — sincronizar todo el proyecto con MarQ
-Es el comando principal: pone el tablero al día con lo que realmente ha pasado en el repositorio y en esta conversación.
+Es el comando principal: actualiza el tablero con lo que realmente ha ocurrido en el repositorio y en esta conversación.
 
 **Paso 0 — Identificar el proyecto**
-1. `pm_list_projects`.
-2. Elige el proyecto cuyo nombre coincida con el repositorio/carpeta (`package.json`, nombre del directorio, remoto de git) o con lo que diga el usuario (`marq it casal-finance`).
-3. Si hay varios candidatos o ninguno claro, pregunta una sola vez. Si no existe, para y avisa (ver 1.6).
+1. Comprueba `marq health` si tienes terminal (para saber si puedes usar CLI en tu tarea activa).
+2. `pm_list_projects` y elige el proyecto que coincida con el repo/carpeta o con lo indicado por el usuario (`marq it casal-finance`). Si hay ambigüedad, pregunta una sola vez.
 
 **Paso 1 — Leer el tablero (barato)**
-- `pm_get_project_tree { limit: 0 }` para los conteos.
-- `pm_list_tasks` con `status: ["in_progress","review","blocked"]` (todo lo “vivo”), y `status: ["todo"]` con `limit` 25 solo si hace falta casar trabajo nuevo.
-- Para casar trabajo nuevo con tareas existentes, busca con `search` por referencia y por palabras clave; no cargues el backlog entero.
+- `pm_get_project_tree { limit: 0 }` para conteos, notas y requisitos.
+- `pm_list_tasks` con `status: ["in_progress","review","blocked"]`, y `status: ["todo"]` con `limit: 25` solo si hace falta casar trabajo nuevo.
 
-**Paso 2 — Reunir evidencia del trabajo real**
-- `git log` desde la última actualización (usa el `updated_at` más reciente de las tareas vivas como punto de partida, o `--since` que indique el usuario), `git status` y `git diff --stat`.
-- Referencias de tarea en mensajes de commit/ramas (`CF-19`, `R-012`) → son la evidencia más fuerte.
-- Resultado de tests/build si los has ejecutado en esta sesión (no los inventes; si no los has ejecutado, di que no están verificados).
-- Lo que el usuario y tú habéis hecho en esta conversación.
-- Archivos de planificación del repo si existen (TODO, roadmap, `docs/`).
+**Paso 2 — Reunir evidencia real**
+- `git log`, `git status`, `git diff --stat`, referencias en commits/ramas (`CF-19`, `R-015`).
+- Resultados reales de tests/builds ejecutados en esta sesión (nunca inventes verificación).
+- Acuerdos de esta conversación y archivos de planificación locales si existen.
 
-**Paso 3 — Conciliar (decidir los cambios)**
-Para cada elemento de trabajo, una de estas acciones:
+**Paso 3 — Conciliar**
 
 | Situación | Acción en MarQ |
 |---|---|
-| Tarea existente, trabajo terminado **y verificado** | → `done` |
-| Tarea existente, implementado sin verificar | → `review` |
-| Tarea existente, se ha empezado | → `in_progress` |
-| Tarea `in_progress` sin actividad y sin motivo | proponer volver a `todo` (pregunta, no lo hagas solo) |
-| Bloqueo detectado (fallo externo, dependencia, decisión pendiente) | `pm_report_blocker` con la causa |
-| Trabajo hecho sin tarea | crear la tarea (con búsqueda previa) y ponerla en el estado que corresponda |
-| Trabajo pendiente identificado (TODOs, siguientes pasos acordados) | crear tareas en `backlog`/`todo` con prioridad y dependencias |
-| Decisión, riesgo o idea surgida | `pm_add_future_note` en la tarea relacionada |
-| Tiempo conocido | `pm_log_time_spent` |
+| Tarea existente, terminada **y verificada** | → `done` (`marq done` si es tu tarea activa CLI, o MCP) |
+| Tarea existente, implementada sin verificar | → `review` |
+| Tarea existente, empezada | → `in_progress` |
+| Tarea `in_progress` sin actividad ni motivo | proponer volver a `todo` (pregunta antes) |
+| Bloqueo detectado | `marq block --reason "..."` o `pm_report_blocker` |
+| Trabajo hecho o pendiente sin tarea | crear en lote con `pm_create_tasks_batch` (o `pm_create_task` si es 1) |
+| Decisión, riesgo o idea sobre una tarea | `marq log "..."` o `pm_add_future_note` |
+| Tiempo real conocido | `pm_log_time_spent` |
 
 **Paso 4 — Aplicar**
-- Si los cambios están respaldados por evidencia clara, **aplícalos directamente**; no pidas permiso por cada tarea.
-- **Pregunta antes** (una sola vez, con la lista) cuando: vayas a crear **más de 10** tareas, haya cambios ambiguos (no sabes a qué tarea corresponde un commit), o vayas a retroceder una tarea de estado.
-- Por cada tarea que modifiques: `acquire → escribir → release`. Hazlo tarea a tarea (no mantengas muchas reservas abiertas) y libera siempre, también ante errores.
-- Si una tarea está reservada por otro agente, **sáltala** y anótalo en el informe.
+- Con evidencia clara, **aplica directamente** sin pedir permiso tarea a tarea.
+- **Pregunta antes** (una vez, con la lista) si vas a crear **más de 10** tareas, hay ambigüedad o vas a retroceder una tarea de estado.
+- En escrituras MCP: `acquire → escribir → release` tarea a tarea y libera siempre. Si una tarea está reservada por otro agente, **sáltala** y anótalo en el informe.
 
 **Paso 5 — Informe final (corto)**
 ```
@@ -182,68 +244,73 @@ marq it · <Proyecto>
 ⚠ Omitido:     CF-20 reservada por agent:otro hasta 13:40
 Tablero ahora: 19 todo · 2 en progreso · 1 en revisión · 1 bloqueada
 ```
-Solo lo que ha cambiado, con referencias. Sin repetir descripciones.
 
 ### Resto de comandos
 
-| Comando | Qué hacer |
+| Comando | Qué hacer (CLI-first si `marqd` responde, MCP como fallback) |
 |---|---|
 | `marq it <proyecto>` | Igual que `marq it` sobre un proyecto concreto |
 | `marq plan` / `marq it --dry` | Pasos 0–3 y mostrar la propuesta **sin escribir nada** |
-| `marq status` | Resumen del proyecto: `pm_get_project_tree { limit: 0 }` + vivas (`in_progress`, `review`, `blocked`). Solo lectura |
-| `marq next` | Propón la siguiente tarea: `available: true`, `sort: "priority"`, `limit: 5`. Si el usuario acepta: `pm_acquire_task` y pásala a `in_progress` |
-| `marq start <ref>` | `pm_get_task` → `pm_acquire_task` → `in_progress`. Mantén la reserva mientras trabajas |
-| `marq done <ref> [comentario]` | Verifica (tests/commit) → `done` con comentario → `pm_release_task`. Si no hay verificación, usa `review` y dilo |
-| `marq block <ref> <causa>` | `pm_report_blocker` con la causa |
-| `marq log <ref> <30m\|1h>` | `pm_log_time_spent` |
-| `marq add <título>` | Busca duplicados → `pm_create_task`. Pide prioridad solo si no se deduce |
-| `marq note <ref> <texto>` | `pm_add_future_note`: anotación de **una tarea** (elige categoría) |
-| `marq idea <texto>` | `pm_add_note`: apunta una idea rápida en las notas del proyecto. Busca antes si ya existe una igual (`pm_list_notes`) |
-| `marq notes` | `pm_list_notes`: las notas abiertas. Resúmelas en 5 líneas máximo (código, título y si tienen tareas ancladas). Solo lectura |
-| `marq notes <N-003>` | `pm_get_note`: la nota completa y sus tareas ancladas. Solo lectura |
-| `marq detail <N-003>` | Lee la nota, **propón** las tareas concretas y, cuando el usuario las apruebe, créalas, ánclalas con `pm_update_note { addTasks, status: "converted" }` |
+| `marq status` | Si hay tarea activa en daemon: `marq status` (CLI). Para resumen general del proyecto: `pm_get_project_tree { limit: 0 }` + tareas vivas |
+| `marq next [--tag T]` | **CLI:** `marq next [--tag T]` (adquiere y bloquea automáticamente). **Fallback MCP:** `pm_list_tasks(available:true, sort:"priority", limit:5)` → proponer → `pm_acquire_task` → `in_progress` |
+| `marq start <ref>` | `pm_get_task` → `pm_acquire_task` → `in_progress` (mantén la reserva mientras trabajas) |
+| `marq log <texto>` | **CLI:** `marq log "<texto>" [--level info\|warn\|error]`. Para registrar tiempo explícito (`marq log <ref> 30m`): `pm_log_time_spent` |
+| `marq step <nombre>` | **CLI:** `marq step "<nombre>" --status done\|skipped` |
+| `marq project list\|create\|edit` | **CLI:** gestiona proyectos raíz (opt-in, sin borrado). **Fallback MCP:** `pm_list_projects`, `pm_create_project`, `pm_update_project` |
+| `marq quick list\|create\|edit` | **CLI:** gestiona MarQuicks dependientes de un proyecto padre (`--project`, `--from-note`, `--task` repetible; sin borrado). **Fallback MCP:** `pm_list_marquicks`, `pm_create_marquick`, `pm_update_project` |
+| `marq ask <pregunta>` | **CLI (preferido en despachos Web → Local):** `marq ask --task <id\|ref> --session <id> --blocking [--options "A,B"] --json "<pregunta>"`. **Fallback MCP:** `pm_ask_question` / `pm_get_question` |
+| `marq done [ref] [resumen]` | Verifica primero (tests/commit). **CLI (tarea activa):** `marq done --summary "<resumen>" [--pr URL]`. **MCP:** `done` con comentario → `pm_release_task`. Sin verificación usa `review` |
+| `marq block [ref] <causa>` | **CLI (tarea activa):** `marq block --reason "<causa>"`. **MCP:** `pm_report_blocker` → `pm_release_task` |
+| `marq add <título>` | Busca duplicados → `pm_create_task` (o `pm_create_tasks_batch` si son varias) |
+| `marq note <ref> <texto>` | `pm_add_future_note` (anotación de **una tarea**) |
+| `marq idea <texto>` | `pm_add_note` (nota rápida del proyecto; busca duplicados antes con `pm_list_notes`) |
+| `marq notes [N-003]` | `pm_list_notes` (resumen ≤5 líneas) o `pm_get_note` para una nota concreta |
+| `marq detail <N-003>` | `pm_get_note` → **propón** el desglose → tras aprobación, créalo en 1 llamada con `pm_create_tasks_batch { noteId, markNoteConverted: true }` o conviértelo en un MarQuick con `marq quick create ... --from-note N-003` / `pm_create_marquick { fromNoteId }` |
 | `marq find <texto>` | `pm_list_tasks { search }` (con `#etiqueta` busca por etiqueta) |
-| `marq tag <ref> <etiquetas>` | `pm_list_tags` para reutilizar las existentes y `pm_update_task { tags }` (recuerda: sustituye todas; conserva las que ya tenía) |
-| `marq reqs` | `pm_list_requirements`. Resúmelo en 3 líneas (cumplidos/total y los pendientes). Solo lectura |
-| `marq reqs <RQ-003>` | `pm_list_tasks { requirements: ["RQ-003"] }`: las tareas que cubren ese requisito y cómo van. Solo lectura |
-| `marq mine` | Tus tareas: `pm_list_my_task_locks` y `pm_list_tasks { assignedTo: "<tu id>" }` |
-| `marq schedule` | Cronograma del proyecto: `pm_get_schedule`. Resúmelo en 5 líneas (rango, conflictos, ruta crítica, atrasadas, sin planificar). Solo lectura |
-| `marq plan-dates` | Propón fechas para las tareas sin planificar siguiendo 1.4b y, si el usuario acepta, aplícalas con `pm_schedule_tasks` |
-| `marq metrics` | `pm_get_project_metrics` y resúmelo en 5 líneas |
-| `marq history <ref>` | `pm_get_task_timeline` (y `pm_get_future_notes` si hay dudas): resume en 3-4 líneas qué ha pasado con la tarea. Solo lectura |
-| `marq inspect <owner/repo>` | `pm_inspect_github_repo`: resume el repositorio y **propón** las tareas sugeridas sin crearlas hasta que el usuario las apruebe |
-| `marq release` | Libera todas tus reservas (`pm_list_my_task_locks` → `pm_release_task`) |
+| `marq tag <ref> <etiquetas>` | `pm_list_tags` para reutilizar y `pm_update_task { tags }` (conservando las previas) |
+| `marq reqs [RQ-003]` | `pm_list_requirements` (resumen ≤3 líneas) o `pm_list_tasks { requirements: ["RQ-003"] }` |
+| `marq mine` | `marq status` (CLI) + `pm_list_my_task_locks` y `pm_list_tasks { assignedTo }` |
+| `marq schedule` | `pm_get_schedule` (resumen ≤5 líneas: rango, conflictos, ruta crítica, atrasadas, sin planificar) |
+| `marq plan-dates` | Propón fechas según 1.4b y, tras aprobación, aplícalas con `pm_schedule_tasks` |
+| `marq metrics` | `pm_get_project_metrics` (resumen ≤5 líneas) |
+| `marq history <ref>` | `pm_get_task_timeline` (+ `pm_get_future_notes` si hace falta) en 3–4 líneas |
+| `marq inspect <owner/repo>` | `pm_inspect_github_repo` → resume y **propón** tareas sin crearlas hasta aprobación |
+| `marq attach` | **CLI:** `marq attach [--project ID]` (o `register_agent` + `await_dispatch` por MCP local) |
+| `marq release` | Libera tus reservas abiertas (`pm_list_my_task_locks` → `pm_release_task`) |
 
 ---
 
 ## 3. Flujo recomendado en una sesión normal
 
-1. **Al empezar:** `marq status` (barato) y, si procede, `pm_get_user_notifications`. Si hay notas abiertas relacionadas con lo que vas a hacer (`notes_summary`), echa un vistazo con `marq notes`.
-2. **Antes de tocar algo:** reserva la tarea (`marq start`).
-3. **Mientras trabajas:** notas con decisiones y riesgos; renueva la reserva en trabajos largos.
-4. **Al terminar:** verifica, `marq done` o `review`, libera.
-5. **Al cerrar la sesión o hacer commit importante:** `marq it`.
+1. **Al empezar:** ejecuta `marq health --json` una vez. Si `marqd` está activo y conectado (`ws_connected: true`), **arranca automáticamente `marq wait --session <tu_session_id> --json` en segundo plano** (0 % CPU / 0 tokens) para recibir despachos Web → Local y usa el CLI para la ejecución diaria (`marq status`, `marq next`). Revisa `pm_get_project_tree { limit: 0 }` / `marq notes` solo si necesitas contexto del tablero.
+2. **Mientras trabajas:** registra hitos con `marq log` y `marq step` (0 tokens MCP). Ante dudas bloqueantes de negocio o diseño, usa `marq ask --blocking`. Incluye siempre el código `R-XXX` en tus commits y ramas para enlazarlos en GitHub.
+3. **Al planificar varias tareas o detallar notas:** usa `pm_create_tasks_batch` en una sola llamada atómica.
+4. **Al terminar:** verifica con tests/build → `marq done --summary "..."` (o `review` si falta validación o CI verde obligatorio).
+5. **Al cerrar sesión o tras un bloque grande de commits:** `marq it`.
 
 ## 4. Errores frecuentes
 
 | Respuesta | Qué hacer |
 |---|---|
 | `locked_by_other` / tarea ocupada | Salta a otra tarea; informa del propietario y `retry_after_seconds` |
-| `lock_expired` / `stale_lock` | Adquiere de nuevo y reintenta una vez |
-| `lock_required` | Falta `pm_acquire_task`; adquiere y reenvía con `leaseId` y `fencingToken` |
-| `dependencies_unmet` | Trabaja antes en las dependencias o dile al usuario que está bloqueada por ellas |
+| `409 Stale Epoch` / `lock_expired` / `stale_lock` | Adquiere de nuevo y reintenta **una vez** sin pisar otra sesión |
+| `409 CI_VERIFICATION_REQUIRED` | El proyecto exige CI verde antes de cerrar. Deja la tarea en `review`, haz push con la referencia `R-XXX`, consulta `pm_get_task_verifications` y deja que el webhook de CI la cierre automáticamente. Si la orden llegó por despacho Web → Local, pregunta directamente en MarQ con `marq ask --task <id> --blocking --options "..."` cómo prefiere cerrarla (aprobación admin o rama/commit de CI) |
+| `lock_required` | Falta `pm_acquire_task` (o usa `marq next` en CLI); adquiere y reenvía con `leaseId` y `fencingToken` |
+| `dependencies_unmet` | Trabaja antes en las dependencias o informa al usuario |
 | `agent_identity_required` | La sesión no usa un token de agente propio; avisa al usuario |
-| Proyecto o tarea no encontrada | Verifica con `pm_list_projects` / `search`; no inventes IDs |
-| `plan_limit_reached` / `plan_feature_unavailable` (error de MCP o HTTP 402) | La cuenta superó un límite de su plan (proyectos, agentes, colaboradores, tareas por proyecto) o una función no incluida. **No reintentes ni crees tareas alternativas para esquivarlo.** Cuéntale al usuario qué límite es (`resource`, `limit`, `used`) y que puede mejorar su plan o liberar espacio desde la aplicación. Sigue con lo que sí puedes hacer |
-| `project_read_only` / `collaborator_read_only` / `agent_suspended_by_plan` (403) | El plan de la cuenta dejó ese proyecto en solo lectura, ese colaborador como lector o ese agente suspendido. Puedes seguir **leyendo**; no intentes escribir de otra forma. Díselo al usuario: puede elegir qué sigue activo en "Plan y uso" o mejorar el plan |
-| 401 / 403 | Credencial o permisos: informa con el mensaje exacto y detente |
+| `plan_limit_reached` / `plan_feature_unavailable` (HTTP 402) | Se alcanzó un límite del plan (`resource`, `limit`, `used`). **No reintentes ni crees atajos.** Informa al usuario y continúa con lo que sí puedes hacer |
+| `project_read_only` / `collaborator_read_only` / `agent_suspended_by_plan` (403) | Solo lectura por límite de plan. No intentes escribir por otra vía; informa al usuario |
+| `TOOL_FORBIDDEN` (en proyectos/MarQuicks) | El agente no tiene activado «Crear y editar proyectos (sin borrar)». Pide al administrador que lo habilite en el panel de Agentes y no reintentes |
+| `AGENT_PROJECT_DELETE_FORBIDDEN` / `E_PROJECT_DELETE_FORBIDDEN` | Los agentes nunca pueden borrar proyectos ni MarQuicks; indícaselo al usuario para que lo haga desde la web si procede |
+| `INVALID_PARENT_PROJECT` | Profundidad máxima 1: un MarQuick solo puede depender de un proyecto raíz estándar, nunca de otro MarQuick |
+| `401` / `403` / rechazo de workspace o HMAC | Credencial, permiso o workspace no vinculado. Informa con el mensaje exacto y detente |
 
 ## 5. Lo que nunca debes hacer
+- Usar múltiples llamadas MCP (`pm_acquire_task`, `pm_update_task_status`, `pm_add_future_note`, `pm_release_task`) cuando `marq` CLI + `marqd` están activos y resuelven el paso en 1 comando.
+- Llamar a `pm_create_task` en bucle cuando puedes crear el plan entero con `pm_create_tasks_batch`.
 - Pedir el árbol completo de un proyecto grande.
-- Marcar `done` sin verificación.
+- Marcar `done` o `met: true` sin verificación real.
 - Crear tareas duplicadas o con títulos vagos (“arreglos varios”).
-- Dejar reservas abiertas al terminar.
-- Forzar o ignorar la reserva de otro agente.
-- Escribir tokens o secretos en MarQ o en el repositorio.
-- Reintentar o esquivar un límite del plan (`plan_limit_reached`): se informa y se continúa.
-- Modificar muchas tareas sin enseñar después un resumen de lo hecho.
+- Dejar reservas abiertas al terminar o forzar la reserva de otro agente.
+- Escribir tokens, API keys o secretos en MarQ, en logs o en el repositorio.
+- Reintentar o esquivar un límite del plan (`plan_limit_reached`).

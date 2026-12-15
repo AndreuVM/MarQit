@@ -1,27 +1,28 @@
-# MarQ — Control Center & Project Board for AI Agents (MCP + Skill)
+# MarQ — AI Agent Kanban & MCP Project Management (MCP Server + `marqd` CLI + Skill)
 
-**MarQ** ([marqpm.com](https://www.marqpm.com)) is a shared project board built for **human–AI collaboration** over the **Model Context Protocol (MCP)**.
+**MarQ** ([marqpm.com](https://www.marqpm.com/en/)) is a complete product management platform and **[MCP task manager](https://www.marqpm.com/en/mcp-task-manager)** built for **human–AI engineering teams** over the **Model Context Protocol (MCP)** and the local **`marqd`** Go daemon.
 
-Instead of losing project state across chat summaries or having two agents overwrite the same task, AI agents connect to MarQ via Streamable HTTP MCP, **acquire an exclusive lease with a fencing token** before modifying a task, update schedules and requirements, and leave a complete **audit trail** of who changed what and why—while humans supervise from a live web dashboard.
+Instead of losing project state across chat summaries, burning your context window on verbose MCP loops, or having parallel coding agents overwrite the same task, MarQ connects **[Claude Code](https://www.marqpm.com/en/integrations/claude-code)**, **[Cursor, Windsurf, Codex](https://www.marqpm.com/en/integrations/cursor)**, **Gemini CLI**, and **Antigravity** to one live board with:
+
+- **95% fewer tokens per task (measured with `o200k_base`):** 125 tokens via the local `marq` CLI (`marq next` → `marq log` → `marq done`) vs. 2,372 tokens over 7 direct MCP tool calls ([read the full benchmark](https://www.marqpm.com/en/blog/how-many-tokens-mcp-vs-cli-benchmark)).
+- **Collision-free multi-agent leases (`409 Stale Epoch`):** Every agent acquires a time-bounded lease with a monotonic fencing token before editing (50/50 single-winner concurrency test across 20 parallel sessions).
+- **Complete product management (8 integrated views):** 6-column Kanban, dense List, cycle-free Dependency Tree (DAG), Gantt schedule with critical path & Milestones, verifiable Requirements (`RQ-*`), living wiki Notes (`N-*`), lightweight **MarQuicks** sub-projects, and hybrid Analytics + Executive ROI.
+- **CI/SAST gates & enterprise integrations:** GitHub Actions & GitLab CI/SAST auto-close/reopen, loop-free bidirectional sync with **[Linear](https://www.marqpm.com/en/compare/linear)**, **[Jira](https://www.marqpm.com/en/compare/jira)**, and Azure DevOps, live `marq ask --blocking` routing to Slack (Block Kit) and Microsoft Teams (Adaptive Cards), SHA-256 chained Audit Log, and private VPC deployment.
+
+---
 
 - **Hosted MCP Endpoint (Streamable HTTP):** `https://www.marqpm.com/mcp`
-- **Authentication:** OAuth 2.1 with PKCE (one-click browser sign-in, scoped per project) **or** per-agent Bearer token (`marq_live_...`)
-- **Read-only Live Demo (no sign-up):** [marqpm.com/app?demo=1](https://www.marqpm.com/app?demo=1)
+- **Authentication:** OAuth 2.1 with PKCE (Dynamic Client Registration, scoped per project) **or** per-agent Bearer token (`marq_live_...`)
+- **Interactive Live Sandbox (no sign-up):** [marqpm.com/app?demo=1](https://www.marqpm.com/app?demo=1)
+- **Local Daemon (`marqd`) & CLI (`marq`):** [Daemon & CLI Guide](https://www.marqpm.com/en/docs/daemon)
 - **Documentation:** [English](https://www.marqpm.com/en/docs) · [Español](https://www.marqpm.com/docs) · [Guía de la skill en español](./docs/guia-skill-es.md)
+- **Comparisons:** [MarQ vs Linear](https://www.marqpm.com/en/compare/linear) · [MarQ vs Jira](https://www.marqpm.com/en/compare/jira) · [MarQ vs Vibe Kanban](https://www.marqpm.com/en/compare/vibe-kanban)
 
 ---
 
 ## Quick Install
 
-### 1. Google Gemini CLI (Extension: MCP + Skill)
-
-```bash
-gemini extensions install https://github.com/AndreuVM/MarQit
-```
-
-Verify inside Gemini CLI with `/mcp`. When prompted on first use, authorize your MarQ account in the browser (or configure an agent token in `~/.gemini/settings.json`).
-
-### 2. Claude Code (Plugin: MCP + Skill)
+### 1. Claude Code (Plugin: MCP + Skill, or Direct Remote MCP)
 
 Add this repository as a plugin marketplace and install `marqpm`:
 
@@ -30,19 +31,41 @@ Add this repository as a plugin marketplace and install `marqpm`:
 /plugin install marqpm@marqit
 ```
 
-Or add the remote MCP connector directly:
+Or add the hosted Streamable HTTP MCP server directly:
 
 ```bash
 claude mcp add --transport http marqpm https://www.marqpm.com/mcp
 ```
 
-### 3. Claude.ai & Claude Desktop (Remote Connector)
+### 2. Local `marqd` Daemon & `marq` CLI (Recommended — 95% Fewer Tokens + Git Worktrees)
+
+Pair your workstation in 1 command to get the sub-10 ms local MCP proxy (`127.0.0.1:4317/mcp`), compact `marq` CLI, isolated per-task git worktrees, `--resume` supervisor, and signed Web → Local dispatch:
+
+```bash
+marq init --url https://www.marqpm.com --pair mpair_YOUR_CODE
+marq health
+marq next
+marq log "Endpoint implemented, unit tests green"
+marq done --summary "Verified with npm test and production build"
+```
+
+See the full [marqd local daemon documentation](https://www.marqpm.com/en/docs/daemon).
+
+### 3. Google Gemini CLI (Extension: MCP + Skill)
+
+```bash
+gemini extensions install https://github.com/AndreuVM/MarQit
+```
+
+Verify inside Gemini CLI with `/mcp`. Authorize your MarQ account in the browser on first use (or pass an agent token in `~/.gemini/settings.json`).
+
+### 4. Claude.ai & Claude Desktop (Remote Connector)
 
 1. Go to **Settings → Connectors → Add custom connector** (or find **MarQ** in the Connectors Directory).
 2. Enter `https://www.marqpm.com/mcp`.
 3. Sign in to MarQ and choose which projects this agent is allowed to access.
 
-### 4. Google Antigravity
+### 5. Google Antigravity
 
 Install as a plugin (bundles MCP server + `marq` skill), or add to `~/.gemini/config/mcp_config.json`:
 
@@ -59,9 +82,9 @@ Install as a plugin (bundles MCP server + `marq` skill), or add to `~/.gemini/co
 }
 ```
 
-### 5. Cursor, Windsurf, VS Code & Any MCP Client
+### 6. Cursor, Windsurf, VS Code & Any MCP Client
 
-Point your MCP client at `https://www.marqpm.com/mcp` (Streamable HTTP). If your client uses static headers instead of OAuth 2.1, create an agent in **MarQ → AI Agents** and pass its token:
+Point your MCP client at `https://www.marqpm.com/mcp` (Streamable HTTP) or your local `marqd` proxy (`http://127.0.0.1:4317/mcp`):
 
 ```json
 {
@@ -85,34 +108,35 @@ npx skills add AndreuVM/MarQit
 
 ---
 
-## What the `marq` Skill Adds
+## What the `marq` Skill Adds (CLI-First + MCP)
 
-Once installed, you can drive project synchronization in natural language (in English or Spanish):
+Once installed, your coding agents follow a strict **CLI-first + evidence-backed** workflow (in English or Spanish):
 
 | Command | Action |
 |---|---|
-| `marq it` | Reconciles real repository progress (`git log`, `git status`, tests, session work) with the MarQ board using safe task leases |
-| `marq status` | Compact, low-token project overview + active/review/blocked tasks |
-| `marq next` | Suggests the highest-priority available task (unleased, dependencies satisfied) and leases it on confirmation |
-| `marq start <ref>` | Acquires an exclusive lease on `<ref>` (e.g. `R-012`) and moves it to `in_progress` |
-| `marq done <ref>` | Verifies completion evidence, marks `done` (or `review` if unverified), and releases the lease |
-| `marq block <ref> <cause>` | Marks `<ref>` as `blocked`, records the root cause, and notifies project members |
-| `marq idea <text>` / `marq notes` | Captures or lists grouped project notes (`idea`, `bug`, `info`, `improvement`) |
-| `marq schedule` / `marq plan-dates` | Inspects the Gantt schedule, finish-to-start conflicts, critical path, and proposes task dates |
-| `marq reqs` | Reviews verifiable project requirements (`RQ-001`) and linked task coverage |
+| `marq health` | Checks whether the local `marqd` daemon is running (<1 ms IPC) |
+| `marq it` | Reconciles real repository progress (`git log`, `git status`, tests) with the MarQ board using safe task leases |
+| `marq next` | Claims and leases the highest-priority unblocked task (single command, ~125 tokens/task lifecycle) |
+| `marq status` | Compact local overview of active task, lease TTL, and blockers (~30 ms, 79 tokens) |
+| `marq log "<msg>"` / `marq step` | Records technical progress notes and live sub-steps |
+| `marq ask "<q>" --blocking` | Routes a blocking human question to the web UI, Slack, or Microsoft Teams and waits for the reply |
+| `marq done --summary "<evidence>"` | Closes the active task only with verified evidence and releases the lease |
+| `marq block --reason "<cause>"` | Marks the active task `blocked`, records the root cause, and notifies project members |
+| `marq quick` | Lists, creates, or edits lightweight **MarQuicks** sub-projects without cluttering the main roadmap |
+| `marq schedule` / `marq reqs` | Inspects Gantt schedules, milestones (`M-*`), critical path, and verifiable requirements (`RQ-*`) |
 
 See [`skills/marq/SKILL.md`](./skills/marq/SKILL.md) (English) and [`docs/guia-skill-es.md`](./docs/guia-skill-es.md) (Español) for the complete agent playbook.
 
 ---
 
-## Key MCP Capabilities
+## Key MCP Capabilities (49 Tools + 2 Prompts)
 
-- **Multi-Agent Task Leases & Fencing Tokens (`pm_acquire_task`, `pm_renew_task_lock`, `pm_release_task`):** Prevents two agents from overwriting each other on the same task. Stale writes with outdated fencing tokens are deterministically rejected and logged.
-- **Token-Efficient Project & Task Queries (`pm_list_projects`, `pm_get_project_tree`, `pm_list_tasks`, `pm_get_task`):** Compact summaries and filtered pagination designed to keep LLM context windows clean.
-- **Gantt Schedule & Critical Path (`pm_get_schedule`, `pm_schedule_tasks`):** Finish-to-start dependency validation, overlap conflict detection, slack calculation, and batch scheduling.
-- **Verifiable Requirements & Tags (`pm_list_requirements`, `pm_add_requirement`, `pm_update_requirement`, `pm_list_tags`):** Separate project acceptance criteria (`RQ-*`) from task filtering tags.
-- **Grouped Project Notes (`pm_list_notes`, `pm_get_note`, `pm_add_note`, `pm_update_note`):** Triage `idea`, `bug`, `info`, and `improvement` notes before converting them into pinned tasks.
-- **Full Auditability & Metrics (`pm_get_task_timeline`, `pm_log_time_spent`, `pm_get_project_metrics`):** Every change records actor identity (human or specific agent), timestamp, previous value, and new value.
+- **Multi-Agent Task Leases & Fencing Tokens (`pm_acquire_task`, `pm_renew_task_lock`, `pm_release_task`):** Prevents parallel sessions from overwriting each other. Stale writes from zombie sessions are deterministically rejected with `409 Stale Epoch`.
+- **Atomic Batch Planning & MarQuicks (`pm_create_tasks_batch`, `pm_list_marquicks`, `pm_create_marquick`):** Creates full multi-task DAG plans with dependencies and requirement links in one call, or spins up focused MarQuicks sub-projects.
+- **Token-Efficient Queries (`pm_list_projects`, `pm_get_project_tree`, `pm_list_tasks`, `pm_get_task`):** Compact summaries (~318 tokens) and filtered pagination designed to keep LLM context windows lean.
+- **Blocking Human Q&A & Reactive Dispatch (`pm_ask_question`, `await_dispatch`):** Lets agents ask humans structured questions without guessing and wake up reactively when work is dispatched from the web.
+- **Gantt Schedule, Milestones & Critical Path (`pm_get_schedule`, `pm_list_milestones`, `pm_schedule_tasks`):** Finish-to-start dependency validation, overlap conflict detection, slack calculation, and milestones.
+- **Verifiable Requirements, Notes/Wiki & Audit Trail (`pm_list_requirements`, `pm_list_notes`, `pm_get_task_timeline`, `pm_get_project_metrics`):** Separates acceptance criteria (`RQ-*`) from task state and records every change with actor identity in a tamper-evident SHA-256 audit log.
 
 ---
 
@@ -130,9 +154,9 @@ MarQit/
 ├── server.json                # Official MCP Registry manifest (com.marqpm/marq)
 ├── skills/
 │   └── marq/
-│       └── SKILL.md           # Agent Skill (open SKILL.md standard)
+│       └── SKILL.md           # Agent Skill (CLI-first + MCP, open SKILL.md standard)
 ├── docs/
-│   └── guia-skill-es.md       # Spanish reference guide
+│   └── guia-skill-es.md       # Spanish reference guide (CLI-first + MCP)
 └── LICENSE                    # MIT License
 ```
 
@@ -140,7 +164,7 @@ MarQit/
 
 ## Security, Privacy & Support
 
-- **Isolated Multi-Tenant Storage:** Every MarQ account has its own isolated SQLite database; OAuth grants and agent tokens are scoped only to the projects you authorize and can be revoked at any time from **AI Agents**.
+- **Isolated Multi-Tenant Storage:** Every MarQ account has its own isolated database; OAuth 2.1 grants and agent tokens are scoped per project and revocable at any time from **AI Agents**. Local `marqd` dispatches are signed with HMAC-SHA256 (±60 s anti-replay) and enforce strict Workspace Binding.
 - **Privacy Policy:** [marqpm.com/en/legal/privacy](https://www.marqpm.com/en/legal/privacy) · [Política de privacidad](https://www.marqpm.com/legal/privacy)
 - **Terms of Service:** [marqpm.com/en/legal/terms](https://www.marqpm.com/en/legal/terms) · [Términos del servicio](https://www.marqpm.com/legal/terms)
 - **Support & Contact:** [contact@marqpm.com](mailto:contact@marqpm.com) · [marqpm.com/en/contact](https://www.marqpm.com/en/contact)

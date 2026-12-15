@@ -1,7 +1,7 @@
 {
   "name": "marq",
-  "version": "1.0.0",
-  "description": "Project board for AI agents with task leases, fencing tokens, Gantt schedule, requirements, notes and full audit log over MCP.",
+  "version": "1.1.0",
+  "description": "AI agent Kanban & MCP task manager with fencing-token leases, Gantt milestones, MarQuicks, local marqd CLI (-95% tokens) and full audit log over MCP.",
   "mcpServers": {
     "marq": {
       "httpUrl": "https://www.marqpm.com/mcp"

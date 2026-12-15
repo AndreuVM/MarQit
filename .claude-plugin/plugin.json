@@ -1,8 +1,8 @@
 {
   "name": "marqpm",
   "displayName": "MarQPM",
-  "version": "1.0.0",
-  "description": "MarQPM (marqpm.com) project board for AI agents. Connects to MarQPM's hosted Streamable HTTP MCP server (https://www.marqpm.com/mcp) and installs the marq workflow skill to coordinate multiple AI agents safely using task leases with fencing tokens, Gantt schedules, requirements, grouped project notes, and full audit history.",
+  "version": "1.1.0",
+  "description": "MarQPM (marqpm.com) AI agent Kanban & MCP task manager. Connects to MarQPM's hosted Streamable HTTP MCP server and installs the CLI-first + MCP marq skill to coordinate parallel coding agents with fencing-token leases (409 Stale Epoch), MarQuicks, Gantt milestones, requirements, blocking marq ask Q&A, and SHA-256 audit history.",
   "author": {
     "name": "AndreuVM",
     "email": "contact@marqpm.com",
@@ -14,11 +14,16 @@
   "license": "MIT",
   "keywords": [
     "mcp",
+    "mcp-server",
+    "task-manager",
     "project-management",
     "ai-agents",
     "kanban",
     "gantt",
     "task-leases",
-    "fencing-tokens"
+    "fencing-tokens",
+    "claude-code",
+    "cursor",
+    "marqd"
   ]
 }
