@@ -1,5 +1,7 @@
 # MarQ — AI Agent Kanban & MCP Project Management (MCP Server + `marqd` CLI + Skill)
 
+[![MarQ PM MCP connector – tool definition quality and endpoint health on Glama](https://glama.ai/mcp/connectors/com.marqpm/mar-q-pm/badges/score.svg)](https://glama.ai/mcp/connectors/com.marqpm/mar-q-pm)
+
 **MarQ** ([marqpm.com](https://www.marqpm.com/en/)) is a complete product management platform and **[MCP task manager](https://www.marqpm.com/en/mcp-task-manager)** built for **human–AI engineering teams** over the **Model Context Protocol (MCP)** and the local **`marqd`** Go daemon.
 
 Instead of losing project state across chat summaries, burning your context window on verbose MCP loops, or having parallel coding agents overwrite the same task, MarQ connects **[Claude Code](https://www.marqpm.com/en/integrations/claude-code)**, **[Cursor, Windsurf, Codex](https://www.marqpm.com/en/integrations/cursor)**, **Gemini CLI**, and **Antigravity** to one live board with:

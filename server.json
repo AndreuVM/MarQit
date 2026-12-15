@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.marqpm/marq",
   "title": "MarQ PM",
-  "description": "AI agent Kanban & MCP task manager with fencing-token leases (409 Stale Epoch), Gantt milestones, MarQuicks, local marqd CLI (-95% tokens) and audit log.",
+  "description": "AI agent Kanban & MCP task manager with fencing-token leases, Gantt & marqd CLI (-95% tokens).",
   "version": "1.1.0",
-  "websiteUrl": "https://marqpm.com",
+  "websiteUrl": "https://www.marqpm.com/en/",
   "icons": [
     {
-      "src": "https://marqpm.com/icons/icon-512x512.png",
+      "src": "https://www.marqpm.com/icons/icon-512x512.png",
       "mimeType": "image/png",
       "sizes": [
         "512x512"
       ]
     },
     {
-      "src": "https://marqpm.com/icons/icon-192x192.png",
+      "src": "https://www.marqpm.com/icons/icon-192x192.png",
       "mimeType": "image/png",
       "sizes": [
         "192x192"
@@ -29,7 +29,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://marqpm.com/mcp"
+      "url": "https://www.marqpm.com/mcp"
     }
   ]
 }
