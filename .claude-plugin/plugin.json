@@ -1,8 +1,8 @@
 {
   "name": "marqpm",
   "displayName": "MarQPM",
-  "version": "1.1.0",
-  "description": "MarQPM (marqpm.com) AI agent Kanban & MCP task manager. Connects to MarQPM's hosted Streamable HTTP MCP server and installs the CLI-first + MCP marq skill to coordinate parallel coding agents with fencing-token leases (409 Stale Epoch), MarQuicks, Gantt milestones, requirements, blocking marq ask Q&A, and SHA-256 audit history.",
+  "version": "1.2.0",
+  "description": "MarQPM (marqpm.com) AI agent Kanban & MCP task manager. Connects to MarQPM's hosted 19-tool compact MCP v2 server (strict read/write separation, ?compat=v1 fallback) and installs the CLI-first + MCP marq skill to coordinate parallel coding agents with fencing-token leases (409 Stale Epoch), MarQuicks, Gantt milestones, requirements, blocking marq ask Q&A, and SHA-256 audit history.",
   "author": {
     "name": "AndreuVM",
     "email": "contact@marqpm.com",

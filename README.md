@@ -13,7 +13,7 @@ Instead of losing project state across chat summaries, burning your context wind
 
 ---
 
-- **Hosted MCP Endpoint (Streamable HTTP):** `https://www.marqpm.com/mcp`
+- **Hosted MCP Endpoint (Streamable HTTP):** `https://www.marqpm.com/mcp` *(19 compact MCP v2 tools by default; append `?compat=v1` for the legacy 49-tool catalog)*
 - **Authentication:** OAuth 2.1 with PKCE (Dynamic Client Registration, scoped per project) **or** per-agent Bearer token (`marq_live_...`)
 - **Interactive Live Sandbox (no sign-up):** [marqpm.com/app?demo=1](https://www.marqpm.com/app?demo=1)
 - **Local Daemon (`marqd`) & CLI (`marq`):** [Daemon & CLI Guide](https://www.marqpm.com/en/docs/daemon)
@@ -131,14 +131,16 @@ See [`skills/marq/SKILL.md`](./skills/marq/SKILL.md) (English) and [`docs/guia-s
 
 ---
 
-## Key MCP Capabilities (49 Tools + 2 Prompts)
+## Key MCP v2 Capabilities (19 Compact Tools + 2 Prompts)
 
-- **Multi-Agent Task Leases & Fencing Tokens (`pm_acquire_task`, `pm_renew_task_lock`, `pm_release_task`):** Prevents parallel sessions from overwriting each other. Stale writes from zombie sessions are deterministically rejected with `409 Stale Epoch`.
-- **Atomic Batch Planning & MarQuicks (`pm_create_tasks_batch`, `pm_list_marquicks`, `pm_create_marquick`):** Creates full multi-task DAG plans with dependencies and requirement links in one call, or spins up focused MarQuicks sub-projects.
-- **Token-Efficient Queries (`pm_list_projects`, `pm_get_project_tree`, `pm_list_tasks`, `pm_get_task`):** Compact summaries (~318 tokens) and filtered pagination designed to keep LLM context windows lean.
-- **Blocking Human Q&A & Reactive Dispatch (`pm_ask_question`, `await_dispatch`):** Lets agents ask humans structured questions without guessing and wake up reactively when work is dispatched from the web.
-- **Gantt Schedule, Milestones & Critical Path (`pm_get_schedule`, `pm_list_milestones`, `pm_schedule_tasks`):** Finish-to-start dependency validation, overlap conflict detection, slack calculation, and milestones.
-- **Verifiable Requirements, Notes/Wiki & Audit Trail (`pm_list_requirements`, `pm_list_notes`, `pm_get_task_timeline`, `pm_get_project_metrics`):** Separates acceptance criteria (`RQ-*`) from task state and records every change with actor identity in a tamper-evident SHA-256 audit log.
+`/mcp` exposes **19 consolidated MCP v2 tools** by default — **9 strict read-only tools** (`readOnlyHint: true`) and **10 write/destructive tools** — cutting the `tools/list` handshake payload by **57%** (`23.9 KB` vs. `55.6 KB`) while keeping full legacy compatibility via `/mcp?compat=v1`:
+
+- **1-Call Startup Brief & Project/MarQuick Control (`pm_get_project`, `pm_manage_project`):** Fetch a ~500-token project startup brief (`view: "brief"`: active/blocked tasks, open notes, upcoming milestones, active locks, CI status) in one call, inspect trees/metrics/tags/requirements, or create/update projects and **MarQuicks** (opt-in, no delete).
+- **Atomic Batch Planning & 1-Call Task Close (`pm_list_tasks`, `pm_get_task`, `pm_create_tasks`, `pm_update_task`):** Create 1–50 tasks with intra-batch `tempId` dependencies and requirement links atomically, fetch bundled task timelines/CI verifications/notes, and close or block a task + release its lease in a single `pm_update_task(..., summary, releaseLease: true)` call.
+- **Multi-Agent Leases, Sessions & Auto-Injection (`pm_get_locks`, `pm_task_lock`, `pm_agent_session`):** Time-bounded leases with monotonic fencing tokens (`409 Stale Epoch`), single-call recovery of interrupted same-owner locks, and automatic `leaseId`/`fencingToken` injection through the local `marqd` proxy.
+- **Gantt Schedule, Milestones & Critical Path (`pm_get_schedule`, `pm_manage_schedule`):** Finish-to-start dependency validation, overlap conflict detection, critical-path slack calculation, milestone CRUD, and unlocked scheduling for `backlog`/`todo` tasks.
+- **Notes, Verifiable Requirements, Blocking Q&A, Alerts & GitHub (`pm_read_notes`, `pm_write_note`, `pm_manage_requirement`, `pm_list_questions`, `pm_ask_question`, `pm_get_notifications`, `pm_manage_notifications`, `pm_inspect_github_repo`):** Living wiki notes (`N-*`), verifiable acceptance criteria (`RQ-*`), blocking human Q&A routed to Web/Slack/Teams, and SHA-256 chained audit history.
+- **Local Daemon Dispatches (`register_agent`, `await_dispatch`):** Available over the local `marqd` MCP proxy (`127.0.0.1:4317/mcp`) for reactive Web → Local execution alongside the deterministic `agent_profiles` supervisor.
 
 ---
 
