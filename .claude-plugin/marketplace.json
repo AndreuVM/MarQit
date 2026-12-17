@@ -10,7 +10,7 @@
     {
       "name": "marqpm",
       "description": "AI agent Kanban & MCP task manager (19 compact MCP v2 tools + CLI-first marq skill): multi-agent fencing-token leases, MarQuicks, Gantt milestones, requirements, blocking marq ask Q&A, and SHA-256 audit trail.",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "author": {
         "name": "AndreuVM",
         "email": "contact@marqpm.com"
