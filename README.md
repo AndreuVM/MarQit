@@ -149,7 +149,6 @@ See [`skills/marq/SKILL.md`](./skills/marq/SKILL.md) (English) and [`docs/guia-s
 ```text
 MarQit/
 ├── .claude-plugin/
-│   ├── icon.png               # 512x512 square listing icon
 │   ├── plugin.json            # Claude Code / Claude Directory plugin manifest
 │   └── marketplace.json       # Claude plugin marketplace catalog
 ├── .mcp.json                  # Remote Streamable HTTP MCP config for Claude
